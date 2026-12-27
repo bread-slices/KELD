@@ -1,0 +1,76 @@
+KELD for Windows, v0.17.0
+=========================
+Write, run and build KELD programs on a PC with 64-bit Windows 10 or 11.
+Nothing has to be installed: unpack the whole folder and start
+
+    KELD.exe
+
+F5 runs the program, F7 makes one .exe of it that needs nothing else. If Windows
+shows "Windows protected your PC": More info, Run anyway; KELD has no signature.
+
+THE IDE
+  A folder is a project: programs (files with a main), modules beside them, and
+  pictures, sounds and other files in "assets". New programs get a folder in
+  Documents\KELD, examples (Help menu) are copied to Documents\KELD\Examples.
+  Files can be dropped onto the window. Mistakes are underlined while you type; a
+  click on a message leads to its place, also when a running program has stopped.
+  F1 looks up the name at the cursor, Ctrl+Space completes it, F12 goes to where
+  it is defined. All keys: at the end of the language reference (F1).
+  Settings are in %APPDATA%\KELD IDE. Programs written on the phone run as they
+  are: put NAME.keld, its modules and "assets" into one folder.
+
+WITHOUT THE IDE
+    build.bat samples\factorial.keld          makes samples\factorial.exe
+    build.bat samples\cubes.keld -o cubes.exe
+or drag a .keld file onto "Drop a program here.bat". The same on Linux, a Mac or
+in Termux on a phone, where Java is needed (Termux: pkg install openjdk-21):
+    bash build.sh game.keld
+
+OPTIONS of build.bat
+  -o FILE.exe       where to write it; otherwise beside the program
+  --name TITLE      title of the window, and of the folder with the saves
+  --version 1.2.3
+  --icon FILE       PNG or .ico; icon.png beside the program is taken by itself
+  --assets FOLDER   put into the .exe; the folder "assets" beside the program is
+                    taken by itself
+  --no-assets       leave them out; the program looks in "assets" beside the .exe
+  --console         a graphics program with a console window for what it prints
+  --object FILE     pack an object made by the compiler alone (see below)
+Modules (import NAME) are looked for beside the program.
+
+WHAT COMES OUT
+  A program that uses no gfx_, gpu_, input, sound, file or net_ functions becomes a
+  console program: print writes to the standard output, the result of main is the
+  exit code. Every other program gets a window as soon as it calls gfx_open. It
+  starts in full screen; F11 or Alt+Enter changes that, --window at the start too.
+  What it prints appears if it was started from a console or built with --console.
+  Saves are in %APPDATA%\KELD\TITLE. A program that stops says why, in which file
+  and line, and who called it; graphics programs also write that to stopped.txt
+  beside the saves. If its error output is a pipe the report goes there instead.
+  Keyboard and mouse: see "Keyboard and mouse" at the end of LANGUAGE.txt. The
+  left mouse button is also a finger, so programs for the phone can be used.
+  Not there on Windows: music_play, profile_start and motion_start answer false;
+  image_load reads PNG and JPEG, not WebP.
+  The .exe has no signature: on other people's computers Windows shows "Windows
+  protected your PC" at first (More info, Run anyway).
+
+THE PARTS, each usable alone
+  compiler\keldc.jar           .keld -> machine code. Knows nothing of .exe files:
+      java -jar compiler\keldc.jar --target windows --object game.keld game.obj
+      The .obj is ordinary COFF. source\native\keld_game.h tells how to link it
+      into a program of your own in C.
+  runtime\graphics.exe, console.exe   finished runtimes without a program
+  packager\keld-windows.jar    puts a compiled program, its assets, icon and version
+      into a copy of the runtime
+  ide\keld-ide.jar             the IDE, which uses these; KELD.exe starts it
+  build.bat starts the first and then the packager. source\ has everything they are made
+  from; windows\build_runtime.sh there makes the runtimes again (needs mingw-w64
+  gcc and SDL 3), and windows\make_package.sh this folder.
+  java\ is a small Java 21 for KELD.exe and build.bat. Without that folder build.bat
+  takes the java of the computer, version 8 or newer; KELD.exe needs the folder.
+
+LICENCES of what is not KELD's own: see licences\. SDL 3 (zlib licence) and
+stb_image (public domain) are inside graphics.exe, and so in the graphics programs
+you build: SDL's licence asks for nothing in a program that is only passed on as
+.exe. The Java in java\ is OpenJDK (GPL 2 with Classpath Exception); it does not
+become part of your programs.
