@@ -1,0 +1,1123 @@
+KELD 0.17.0 — minimalist native systems language, IDE for Android and Windows
+=============================================================================
+Targets: AArch64/ARM64 Android API 30–36, including Galaxy A26; since v0.16
+also x86-64 Windows (see versions 0.16.0 and 0.17.0 at the end).
+No external runtime in the APK. Compiler is original Java source; its
+direct backends encode real machine instructions, not C or bytecode.
+Both the IDE and keldc.jar use exactly the same compiler classes.
+
+Language core
+-------------
+program     = import* (function | struct | enum | global | constant)*
+function    = name '(' parameters? ')' ('->' type)? block
+parameter   = name ':' type
+type        = i64 | i32 | u8 | f64 | f32 | bool | '*' type | '[' constant ']' type | struct | enum
+
+A function with a type must return a value on every path. Entry is main() -> i32 or i64.
+Locals use name := expression (inferred), name: type = expression (typed),
+or name :: expression (immutable). :: denotes an immutable local, not a
+compile-time constant. Blocks are lexically scoped and allow shadowing.
+Statements are separated by a newline or semicolon; before } neither is
+required. // and nested /* */ comments are allowed. A function can call
+another defined later. Up to eight fixed parameters; recursion supported.
+
+Signed i32 and i64 wrap at their widths, including min/-1. Division truncates
+toward zero, remainder follows the dividend; divide by zero traps. Shift
+counts are masked to 31/63, right shift is arithmetic. Integer literals
+(decimal/0x/0b, optional digit separators) must fit their contextual signed
+type. An untyped literal defaults to i64; no implicit narrowing or widening
+between variables. i32(x), i64(x), bool(x) perform explicit casts; bool
+is true for nonzero. Conditions require bool. && and || short circuit.
+Comparison/equality returns bool. Pointer equality requires matching type.
+Evaluation order is left-to-right. Range loops are end-exclusive, capture
+their bounds once, and have immutable loop indices. break/continue target
+the innermost loop. A declaration is initialized before it enters scope.
+
+Pointers are native 64-bit machine addresses; &lvalue and *pointer are
+supported. Storage is naturally aligned, with i32 four bytes and bool one
+byte at each local's allocated slot. There is no lifetime, alias or memory
+safety validation. Do not retain pointers to expired locals. u8 is the only
+unsigned type. No inline assembly or FFI. Those are expansion
+work, not advertised as implemented. print accepts a number or bool,
+writes signed decimal plus newline and returns i64 zero.
+
+Architecture
+------------
+Syntax.java: lexer, AST, parser.
+Semantic.java: separate static type checking, lexical scope, slot allocation.
+Generator.java: walks the checked program and decides what is computed where,
+             the same for every processor.
+Arm64.java:  encodings, native function ABI and object file of AArch64.
+X64.java:    the same for x86-64, with the calling convention of Windows.
+CoffObject.java: object files for Windows; ElfObject.java: all others.
+Registers.java: lifetimes of locals and their registers or frame slots.
+Keld.java: public compile API and position-independent ELF64 image writer.
+stdlib/math.keld: math and float text, compiled into programs that use them.
+stdlib/gpu.keld: matrices for gpu_transform, the same way (v0.10.0).
+stdlib/shader.keld: setters for single uniforms, the same way (v0.11.0).
+stdlib/net.keld: addresses, byte order and packets, the same way (v0.12.0).
+stdlib/motion.keld: sensor readings as f64, the same way (v0.13.0).
+Cli.java: CLI wrapper, produces standalone ELF without libc/loader.
+IDE: editor with syntax colors, autosaved draft, example programs, source
+     open/save (Android document picker), compile/run/stop, error position,
+     machine-code view and ELF export. Files -> Language reference.
+native/runner.c: mmap RW; copy code; instruction-cache flush; mprotect RX;
+                 execute AArch64 with bounded number-print output. No RWX.
+Console ExecutionService: fresh isolated UID each run, no permissions, 5 second
+                  UI watchdog and best-effort CPU limit. Crash/timeout normally
+                  does not terminate the editor. The isolated app process
+                  is killed after each invocation. Native code can still
+                  fault/exhaust resources; run only trusted code.
+
+Standalone CLI (created on phone by fast build):
+    java -jar ~/KELD/keldc.jar ~/KELD/src/samples/factorial.keld ~/factorial.elf
+    chmod +x ~/factorial.elf
+    ~/factorial.elf
+Expected output: 3628800
+Use Termux private home, not /sdcard, for executing ELF files.
+The ELF is static PIE: its own Linux write(2) and exit syscalls, no libc.
+ELF entry returns the low eight bits of main as OS exit code; IDE reports
+the full return value. JIT entry instead receives native print callback.
+
+Verification
+------------
+Host compiler tests run actual compiler and execute produced instruction bytes
+in an independent bounded AArch64 instruction model (both ELF and JIT entry
+points). They cover typed calls/recursion, pointer aliasing, arithmetic,
+comparisons, short circuit, scope, control flow, casts, immutable locals,
+deterministic binary generation, 100 seeded arithmetic cases and rejection
+diagnostics. Host native W^X memory runner is executed using actual
+host-architecture machine code, not AArch64 hardware on x86_64.
+Android Java source parsed. NDK linking, Android runtime permissions for
+executable memory, app integration and physical ARM64 execution still require
+Galaxy A26 validation. No device success is inferred from host tests.
+The packaged build verifies exact source SHA-256, the golden trace, APK
+signature and signed DEX/native payload content. Fast build defaults to no
+phone tests; --test-only runs the host suite without Android packaging.
+
+v0.2.0 native graphics and memory access
+=======================================
+This release does not turn graphics into a C library. KELD still emits
+AArch64 machine instructions directly. Its drawing routines (gfx_rgb,
+gfx_clear, gfx_pixel, gfx_line, gfx_rect, gfx_circle) are implemented in
+stdlib/graphics.keld; the compiler incorporates that KELD source only
+when referenced. The C platform adapter does not implement these primitives.
+It allocates the logical framebuffer, supplies its raw address, exposes
+monotonic timing/touch, and copies/scales the completed framebuffer to an
+Android ANativeWindow acquired from an opaque TextureView. No Java Canvas,
+transpilation, or runtime instruction interpreter on the phone.
+
+Pointer arithmetic: p+i and p-i scale by the pointee size; p[i] is
+*(p+i). Matching pointer subtraction gives a signed element distance.
+No bounds/lifetime checks; use only within the same allocated object.
+gfx_buffer() -> *i32 exposes actual native, row-major framebuffer memory.
+For example:
+    main()->i32 {
+        if !gfx_open(320,240) { return 1 }
+        p := gfx_buffer()
+        p[0] = i32(0xff0000ff)  // red, opaque RGBA in little-endian memory
+        gfx_present()
+        return 0
+    }
+The backing storage is valid until another successful gfx_open or the
+graphics execution ends. Raw writes must stay within width*height slots.
+Initialize all four bytes, including alpha (0xff recommended).
+The high-level drawing library accepts 0xRRGGBB, adds opaque alpha,
+and clips to the logical canvas. gfx_rgb clamps components to 0..255.
+Line/circle centers and endpoints are bounded to +/-1,000,000; circle
+radius 0..8192, rectangle extents <=2,000,000. Invalid geometry returns -1;
+out-of-canvas pixels/shapes are clipped. Drawing calls return i64.
+gfx_open(w,h) returns bool and accepts dimensions 1..1920 each.
+gfx_width/height return logical dimensions; gfx_alive returns bool.
+gfx_present returns bool, presents letterboxed nearest-neighbor pixels
+and latches coherent first-finger input. Frame rate limited to <=60 Hz.
+gfx_ticks returns monotonic elapsed milliseconds. Touch X/Y are logical
+pixel coordinates or -1 outside; gfx_touch_down is bool.
+Graphics runs may continue while frames are presented; an 8-second
+no-frame watchdog and Close terminate stalled execution. The static
+last posted frame is held by the dedicated game service until Close.
+
+IDE Files -> Examples includes animated touch, shapes and raw framebuffer.
+Files -> Graphics library source shows the actual KELD implementation.
+Graphics programs export an ELF64 AArch64 relocatable object (.o).
+This is a native linker input, not a program image, interpreter or C output.
+The CLI can generate the same .o directly:
+    java -jar ~/KELD/keldc.jar --object game.keld game.o
+
+KELD has no game APK packaging command. Its own build script installs
+only the IDE and CLI compiler. Every game has its own build script.
+
+Export the .o file from the IDE or compile a source file with --object.
+For your own independent native build system, use that object and the
+public ABI in native/keld_game.h, linking against the platform host that
+your project chooses.
+
+Optional independent script scaffold: the SDK in game-sdk/ includes a
+project-script generator. Run the generator once for each version:
+    python ~/KELD/src/game-sdk/pack_game.py --object game.o \
+        --project ORBIT --package com.example.orbit \
+        --name "Orbit" --version 0.1.0 --version-code 1 \
+        --icon my_icon.png --assets my_assets
+It creates ORBIT_v0.1.0_fast_build.sh in the current directory.
+Then build without invoking KELD or the compiler:
+    bash ORBIT_v0.1.0_fast_build.sh
+    cp ~/ORBIT/ORBIT-v0.1.0.apk /sdcard/Download/
+The generated script embeds game.o, native adapter, project manifest,
+resources and exact assets; it is self-contained apart from the standard
+Termux Android development toolchain. It has its own project directory,
+application package, label, version, signing key and APK filename.
+Use --res for custom resource trees, --manifest for a compatible custom
+manifest, --permission for optional Android permissions and --orientation
+for screen orientation. The generated script supports --source-only to
+inspect the embedded project. It can also be written/edited manually.
+For release signing supply GAME_KEYSTORE, GAME_KEY_ALIAS,
+GAME_KEYSTORE_PASS and GAME_KEY_PASS in the environment. Local builds
+use a project-specific debug key. Increment version and version code
+for updates. Assets are packaged as supplied; KELD still needs explicit
+asset-loading, audio, external FFI, and other language/runtime facilities
+to access those resources. Games are not game-editor projects.
+The default host runs a linked graphics entry in a fullscreen activity.
+Android Back closes it; backgrounding currently ends execution, rather
+than preserving game state. Only run native code you trust.
+
+AOT ABI: the .o contains a position-independent .text section and exports
+keld_graphics_entry_v3 (or keld_console_entry_v1 for non-graphics source).
+See native/keld_game.h and native/graphics_runtime.h. An embedding native
+host calls the entry with a print callback and graphics function table.
+The optional project SDK supplies an Android adapter; any independent
+build system can link the same file with a compatible host. Internal
+functions are resolved by KELD, not exported as individual C symbols.
+Generic external FFI, modules, GPU APIs and higher-level game facilities
+remain future language/toolchain work.
+
+v0.2.1 repair: initializes the Runner message handler after its final
+surface/callback fields are assigned. v0.3.0: direct native object export,
+AOT game APK link, opaque TextureView, app-UID graphics service, explicit
+presentation failure diagnostics. The old console ELF path is retained.
+Host tests verify exact object structure with readelf, symbol ABI and
+instruction-byte parity with earlier output, framebuffer/input behavior,
+and direct-entry execution without a JIT on the host. Test-only Android
+IPC contracts check service binding, result, input and lifecycle. An
+actual Android SDK/NDK build, real AArch64 execution, and on-device
+graphics presentation still require validation on the phone.
+
+Version 0.3.1 separates the installer from game packaging completely.
+IDE object export works for graphics and console programs; an optional
+console ELF export remains available. The compiler machine code and
+graphics ABI are unchanged. The independent SDK generator is tested by
+creating two project scripts in a fresh home, preserving the exact .o,
+PNG, assets and manifest metadata and rejecting incompatible inputs.
+
+Host-only framebuffer test mapping uses a fixed virtual address rather than
+exposing the randomized native malloc address to the instruction model.
+No compiler instructions, canvas storage, or expected framebuffer pixels changed.
+
+Version 0.4.0 — native multitouch and raw memory
+------------------------------------------------
+Graphics ABI v3 has a separate entry symbol. Old project scripts remain
+self-contained with their own ABI v2 host; regenerate game objects and
+project scripts together when using the new compiler. The original ten
+graphics call slots and their machine instructions are unchanged.
+gfx_touch_count() returns 0..8 active mapped contacts. gfx_touch_id(i)
+returns the stable Android finger ID, gfx_touch_x_at(i) and gfx_touch_y_at(i)
+return logical framebuffer coordinates. Invalid indices return -1.
+All contacts are captured together on present; index order may change
+when fingers lift, so track IDs, not indices. The primary touch API now
+returns the first surviving contact (or -1/false if none).
+mem_alloc(words: i64) -> *i64 allocates zeroed native 64-bit words via
+the graphics host; returns null on failure. mem_free(p: *i64) -> bool
+releases an exact live allocation. Outstanding allocations are released
+when the execution ends; total heap cap 32 MiB. Pointer accesses remain
+raw and unchecked. Contextual null works for any pointer type; untyped
+null is rejected. Example: p := mem_alloc(32); if p==null { return 1 }.
+Console ELF programs do not yet have an independent heap runtime.
+Source capacity is 256 Ki characters for each file and machine-code capacity is
+2 MiB (512 KiB before v0.15). Native object files still link directly; the IDE
+hands programs to its runner in shared memory, which has no smaller limit.
+Multitouch, heap, null diagnostics and >64 KiB compiled code are covered
+by host regressions. Android multi-finger operation requires device testing.
+
+Version 0.5.0 — native controller support
+-----------------------------------------
+Bluetooth and USB gamepads work the same in the IDE preview and in
+independently built games. Eight controllers, all state per controller.
+
+gamepad_count() -> i64                      connected controllers
+gamepad_connected(id) -> bool               id 0..GAMEPAD_MAX-1
+gamepad_axis(id, axis) -> i64               see below
+gamepad_down(id, button) -> bool            held now
+gamepad_pressed(id, button) -> bool         went down since the last frame
+gamepad_released(id, button) -> bool        went up since the last frame
+gamepad_set_deadzone(id, value) -> bool     0..9999, false if invalid
+
+Axes, fixed point with GAMEPAD_AXIS_SCALE = 10000 as 1.0:
+    GAMEPAD_AXIS_LEFT_X/_LEFT_Y/_RIGHT_X/_RIGHT_Y    -10000..10000
+    GAMEPAD_AXIS_LEFT_TRIGGER/_RIGHT_TRIGGER              0..10000
+Right and down are positive, like framebuffer coordinates.
+Buttons, GAMEPAD_BUTTON_ followed by:
+    A B X Y LEFT_SHOULDER RIGHT_SHOULDER LEFT_TRIGGER RIGHT_TRIGGER
+    SELECT START LEFT_STICK RIGHT_STICK DPAD_UP DPAD_DOWN DPAD_LEFT DPAD_RIGHT
+On PlayStation pads A/B/X/Y are cross/circle/square/triangle.
+GAMEPAD_AXIS_COUNT, GAMEPAD_BUTTON_COUNT and GAMEPAD_MAX bound loops.
+These names are predefined, reserved, and exactly integer literals: they
+take the i32 or i64 type of their context and cost no storage.
+
+    x = x + gamepad_axis(0, GAMEPAD_AXIS_LEFT_X) * 6 / GAMEPAD_AXIS_SCALE
+    if gamepad_pressed(0, GAMEPAD_BUTTON_A) { jump() }
+
+Semantics. gfx_open and gfx_present latch touches and controllers together;
+values do not change within a frame. Before gfx_open nothing is connected.
+A tap that begins and ends between two frames reads down=false with pressed
+and released both true. Invalid ids, axes and buttons read 0/false.
+An id belongs to one controller while it is connected. A new controller
+takes the lowest free id; a returning one gets its previous id if free.
+On disconnection, and when the app loses focus, everything held is
+canceled: the program sees released once for buttons it saw down, and no
+press. A button already held when a controller connects is down, not pressed.
+Compare gamepad_connected with the previous frame to detect hot-plugging.
+Dead zones default to 1500, are radial for sticks and linear for triggers,
+and rescale the remainder so output starts at 0 and still reaches 10000.
+Each id keeps its setting for the run. Analog triggers also act as buttons:
+down from 5000, up again below 4000. Pads with only digital triggers report
+0 or 10000. BACK, HOME, volume and the guide button stay with Android.
+
+Architecture. GamepadDevice.java normalizes one Android controller (Xbox,
+PlayStation and generic axis/key variants, D-pad as hat or keys).
+GamepadInput.java owns ids, hot-plugging (InputManager) and focus. Each change
+crosses to the game process as one complete state message, in order, next to
+the existing touch messages: no polling and no per-frame IPC, JNI or
+allocation. native/gamepad.c accumulates transitions and is independent of
+Android. A program reads only its snapshot, through the runtime table.
+
+ABI. The table is append-only. Programs that use gamepad_* export
+keld_graphics_entry_v4 (KIMG version 4); all others still compile to exactly
+the v0.4.0 bytes with entry v3. The project SDK hosts both. Project scripts
+generated by older versions contain an older host: to add controllers to a
+game, compile it and generate its script again with this version. New custom
+manifests are completed with the configChanges needed for hot-plugging.
+The function and constant names above are now reserved words.
+
+Files -> Examples -> Controller input test shows every capability live.
+Host tests run the production native core, mapper and compiled KELD programs.
+Where an ARM64 host or qemu exists they also execute the sample's real
+machine code against golden frames. Bluetooth/USB hardware, its Android key
+layouts and on-device latency can only be validated on the phone.
+
+Version 0.6.0 — structs, arrays, globals, constants, compound assignment
+------------------------------------------------------------------------
+    MAX :: 32                         constant
+    struct Enemy { x: i64, y: i64     fields end with ',', ';' or newline
+        hp: i32, alive: bool }
+    enemies: [MAX]Enemy               global, zeroed
+    score := 0                        global, i64 inferred
+    level: [2][3]i64 = [[1,2,3],[4]]  unlisted elements are zero
+
+    hit(e: *Enemy, damage: i32) -> i64 {
+        e.hp -= damage
+        if e.hp <= 0 { e.alive = false; score += 100 }
+        return 0
+    }
+
+Constants (top-level ::) are evaluated by the compiler and behave as integer
+or bool literals: MAX fits i32 or i64 contexts and array lengths. They may use
+operators, casts and each other in any order. Results must fit i64. Inside a
+function :: still declares an immutable local.
+Structs use natural C layout and may contain structs, arrays and pointers,
+including pointers to themselves. x.f reads a field; if x is a pointer to a
+struct it is followed. Arrays are values: a = b copies every element, as it
+does for structs. Initializer lists work in array declarations only.
+Structs and arrays are passed and returned by pointer: f(&value). A pointer
+to an element, &a[0], supports the existing pointer arithmetic.
+Array indices are checked. A constant index outside the array is a compile
+error, a computed one traps like division by zero. Raw pointers p[i] remain
+unchecked. name: T without a value is zeroed each time it executes.
+x op= y exists for + - * / % & | ^ << >>. The left side is evaluated once.
+Pointers support += and -= with an integer.
+Globals are visible in every function; locals may shadow them. Initializers
+must be constant. They are reset at the start of every run. Limits: 16 MiB of
+globals, 8 KiB of locals per function, 4096 functions.
+
+Implementation. Globals live in one private zeroed read-write mapping per run,
+addressed from x21 and released when main returns. Code stays in a single
+read-only section, so IDE runs, console ELFs and linked game objects behave
+the same and the runtime ABI is unchanged. Programs that use none of these
+features compile to exactly the v0.5.0 bytes. Verified by the unchanged
+golden hashes, dedicated and randomized programs in the instruction model
+and, where an ARM64 host or qemu exists, as real processes.
+Previously valid programs stay valid: struct is only a keyword before a
+struct declaration. There are no struct literals, by-value aggregate
+parameters or pointer casts yet.
+
+Version 0.7.0 — strings, typed heap, images, text, sound, music, saves
+----------------------------------------------------------------------
+Language
+    name := "text"            *u8, read-only, ends with a 0 byte, UTF-8
+    b: u8 = 255               unsigned byte, wraps at 256; name[0] is one
+    q := p as *Enemy          converts between pointer types only
+    sizeof(Enemy)             bytes, a constant; also takes a variable name
+    e := mem_new(Enemy)       zeroed heap storage, *Enemy or null
+    a := mem_new(Enemy, 50)   an array; counts <= 0 or too large give null
+    mem_free(e)               takes any pointer from mem_new/mem_alloc
+Escapes: \n \t \0 \\ \" \xHH. print still takes integers and bools only.
+The heap belongs to the graphics runtime: console programs do not have it. It
+is now limited to 128 MiB per run (32 MiB before) and holds images too.
+Fixed: array types over 16 MiB are rejected behind pointers as well, so element
+strides cannot overflow. A global initialized with a cast keeps its type:
+g := i32(5) is an i32 (v0.6.0 made it i64). A constant index is checked during
+compilation when it is an expression too: a[N + 1].
+
+Runtime (native/media.h, native/audio.h). All names are relative to the assets.
+    image_load image_create image_free image_width image_height image_pixels
+    gfx_image gfx_image_part gfx_sprite gfx_text gfx_number gfx_text_width
+    sound_load sound_create sound_free sound_play sound_loop sound_set
+    sound_stop sound_playing music_play music_stop music_volume
+    asset_load save_write save_read save_delete
+Parameters are in the IDE's language reference. samples/stars.keld uses most.
+Loading returns -1 or null when a file is missing or unsupported; it never
+stops the program. Sprites and text are KELD code: stdlib/sprites.keld, with
+the public domain font8x8 by Daniel Hepper. Pixels are 0xAABBGGRR.
+Sounds: WAV, 8/16/24 bit PCM, mono or stereo, 1..192 kHz, 128 sounds, 64 MiB.
+Mixed at 48 kHz in native/audio.c; when all 32 voices are busy the oldest that
+does not loop is replaced. Music is streamed by Android's MediaPlayer.
+Saves: up to 16 MiB each, names of letters, digits, '.', '_' and '-', in private
+app storage. Programs run in the IDE share one save folder. Closing a game may
+end it at once, so write a save when something worth keeping happens.
+save_write copies the bytes and returns; since v0.14.2 they are written in the
+background, complete or not at all. If that fails the previous save stays, and
+the next save_write of that name waits for its own outcome and returns it.
+In the IDE, Files > Assets imports files. For a game:
+    python ~/KELD/src/game-sdk/pack_game.py --object game.o --assets my_assets \
+        --project ORBIT --package com.example.orbit
+
+Compatibility. Programs that use a new runtime function export
+keld_graphics_entry_v5; all others keep their v3/v4 entry and compile to the
+same bytes as in v0.6.0, except for globals affected by the inference fix.
+New function names are not reserved: a program's own function wins.
+Regenerate old games' build scripts with this SDK only to use new features.
+
+Leaving and returning. A game is no longer ended when its app goes to the
+background, the screen turns off or Android replaces the drawing surface. It
+waits inside gfx_present with all of its memory, gfx_ticks stands still, and
+effects and music hold their position. Split screen, pop-up view, font size
+and display changes do not restart it either. Android may still reclaim a
+background app when memory is short; the game then starts from the beginning,
+so keep progress in a save. GameSession.java holds this logic for the IDE and
+for packaged games. Existing games get it by regenerating their build script
+from the same .o file with this SDK's pack_game.py.
+
+Version 0.8.0 — faster code, faster drawing
+-------------------------------------------
+Compiler. The language is unchanged and existing programs need no edits;
+recompile them to benefit. Until now every value passed through memory.
+  * Locals live in registers for as long as they are needed, those used most in
+    loops first: x22-x28 across calls, x10-x15 where no call intervenes. Only
+    structs, arrays, locals whose address is taken, and overflow use the stack.
+  * i32 uses 32-bit instructions. Element and field access uses the processor's
+    addressing modes; conditions branch directly on a comparison; loops test
+    at the end; constant expressions are computed by the compiler.
+  * Dividing by a constant uses no divide instruction. Results are exact.
+  * Array bounds and division by zero still trap, before any effect that
+    follows them in the source.
+Not done: inlining of functions and moving repeated work out of loops. A value
+computed once before a loop is still cheaper than one computed inside it.
+
+Memory. Two new functions, compiled into the program itself, so console
+programs and games have them without a newer runtime:
+    mem_fill(p, value, count)     p points to single values, not to structs
+    mem_copy(to, from, count)     same pointer types; the ranges may overlap
+They move 64 bytes per step. count is in elements; below 1 does nothing.
+There is no bounds check. A program's own function of that name wins.
+
+Drawing. gfx_clear, gfx_rect and gfx_circle fill rows with the same routine.
+Images no longer divide for every pixel and text draws only set pixels. Every
+pixel is the same as before.
+
+Compatibility. The runtime ABI is still v3 to v5, and .o files from older
+versions keep working. A game becomes faster only when its .o file is compiled
+again; build the game from the new file with pack_game.py. Machine code differs
+from v0.7.0 for all programs, so the golden hashes of compiled output changed;
+the hashes of what programs print and draw did not.
+
+Verification. tests/program_gen.py writes random programs meant to break a
+register allocator, tests/verify_codegen.py runs them. Their output must equal
+what v0.7.0 produced. Constant division is compared with the divide instruction
+and block memory with Python. samples/speed.keld measures a device: how many
+clears, rectangles, sprites, texts and pixels fit into 1/60 second.
+
+Version 0.9.0 — floats and modules
+----------------------------------
+Floats. f64 and f32 are IEEE 754 numbers held in the processor's float
+registers, as locals, parameters, results, fields and array elements.
+  * Literals: 1.5, 2.0e10, 1e-3. A point needs digits on both sides. A float
+    literal is f64 unless an f32 is expected.
+  * An integer literal becomes a float where one is expected, if it is exact:
+    x * 2, y: f32 = 3. One float makes a whole constant expression float, so
+    7 / 2 * 1.0 is 3.5. A named constant keeps its own value.
+  * Variables never convert by themselves: f64(n) * x, f32(y), i64(x).
+    To i64, i32 and u8: towards zero, out of range gives the nearest limit,
+    nan gives 0.
+  * + - * / and the comparisons, also += -= *= /=. %, bit operations and range
+    loops are for integers. Nothing traps: 1.0 / 0.0 is inf, 0.0 / 0.0 is nan.
+    nan differs from everything, itself included.
+  * print writes the shortest digits that read back as the same number, and
+    always a point or an exponent: 0.1, 3.0, 1e16.
+    float_text(to: *u8, x) writes the same with a final 0 and returns the
+    length; 32 bytes are enough. Use it with gfx_text.
+Math, for f64 or f32, returning the same type; angles are in radians:
+    math_sqrt math_abs math_floor math_ceil math_round math_trunc math_min
+    math_max                                     single instructions
+    math_sin math_cos math_tan math_asin math_acos math_atan math_atan2
+    math_exp math_log math_pow math_mod          stdlib/math.keld
+math_round takes halves away from zero. The library is KELD code and needs no C
+library. Measured against 200-bit results, errors stayed below 3 units in the
+last place, and below 1 for exp, log and pow; sin, cos and tan do so up to
+1,000,000 radians and lose accuracy beyond. math_mod is exact. MATH_PI is a
+constant. A program's own function, constant or type of any of these names
+wins, so older programs keep their meaning.
+
+Modules. import physics, at the top of a file, makes the top level of
+physics.keld usable as physics.step(), physics.Body, physics.LIMIT and
+physics.count.
+  * keldc.jar looks beside the program. In the IDE, Files > Modules creates,
+    imports, edits and removes modules; Run always runs the program.
+  * A file sees its own names and those of the modules it imports itself, the
+    latter only with the module's name. Two modules can use the same names, and
+    a module never sees the names of the program importing it.
+  * Modules can import each other. Each is loaded once and has one set of
+    globals. At most 256 modules, 256 K characters each.
+  * Errors inside a module start with its file: physics.keld:3:5: ...
+  * The result is one program: splitting it into modules costs nothing at run
+    time. .o files, exports and pack_game.py work as before.
+samples/orbits.keld with samples/vec.keld shows floats and a module.
+
+Fixed.
+  * mem_fill and mem_copy checked for a negative count after turning it into
+    bytes, so an extreme negative count could wrap around to a small positive
+    size and write memory. The count is now checked first. A count too large
+    for 64-bit sizes stops the program instead of wrapping.
+  * Compile time doubled with each term of a long sum such as a + b + c + ...;
+    around 35 terms the compiler appeared to hang.
+  * The drawing library no longer mixes up its own calls with functions of the
+    program that have the same names.
+
+Compatibility. Programs that print floats export keld_console_entry_v2 or
+keld_graphics_entry_v6 and get the host's text output as a third argument
+(native/keld_game.h). All others keep their entry, and compile to the bytes of
+v0.8.0 unless they fill or copy memory, which includes gfx_clear and the like.
+Older .o files keep working. Rebuild a game's script with this SDK if it
+prints floats. Names that start with __keld are now reserved.
+
+Verification. tests/verify_floats.py writes random float programs and predicts
+every bit of every result in Python; tests/arm64_model.py computes each float
+instruction from exact fractions. Text is compared with Python's repr.
+tests/verify_modules.py covers names, isolation, cycles and errors.
+
+Version 0.10.0 — GPU rendering
+------------------------------
+Hardware rendering with OpenGL ES 3.0, in the IDE and in packaged games alike.
+samples/cubes.keld shows all of it: textured cubes in perspective, a floor with
+a repeating texture, a glow that adds light, touch camera and an FPS counter.
+
+    if !gfx_open(360, 640) || !gpu_open() { return 1 }
+    while gfx_alive() {
+        gpu_clear(0x101828)
+        gpu_draw(mesh, 0, 36)
+        gfx_present()
+    }
+
+gfx_open, input, sound, time and gfx_present stay as they are. gpu_open changes
+what gfx_present shows: from then on what the gpu_* functions drew, at the full
+resolution of the display. Programs that do not call it are not affected.
+
+Opening
+    gpu_open() -> bool         after gfx_open, before the first gfx_present.
+                               False without OpenGL ES 3.0: the canvas goes on
+                               working. A second call does nothing.
+    gpu_width() gpu_height()   pixels of the frame. They can change after any
+                               gfx_present: rotation, split screen.
+    gpu_error() -> *u8         why the last failing call failed, for gfx_text
+Frame
+    gpu_clear(rgb)             color and depth. Needed in every frame: what a
+                               frame holds at its start is undefined.
+    gpu_draw(mesh, first, count)   triangles; count is a multiple of 3
+    gpu_canvas()               the gfx_* canvas over the frame, letterboxed as
+                               without a GPU. Pixels that are 0 are transparent,
+                               those written by gfx_* functions are not.
+Buffers stay on the GPU until freed. data is any pointer, or null for zeros.
+    gpu_buffer_create(data, bytes) -> id
+    gpu_buffer_update(buffer, offset, data, bytes)
+    gpu_buffer_free(buffer)
+Meshes say what the bytes of buffers mean.
+    gpu_mesh_create() -> id
+    gpu_mesh_attribute(mesh, location, buffer, format, stride, offset)
+    gpu_mesh_indices(mesh, buffer, bytes_per_index)     1, 2 or 4; optional
+    gpu_mesh_free(mesh)
+    Locations: GPU_POSITION, GPU_UV, GPU_COLOR. Up to 7 are accepted; the
+    default shader ignores the others. Formats: GPU_FLOAT, GPU_FLOAT2,
+    GPU_FLOAT3, GPU_FLOAT4 of f32, and GPU_BYTE4: four u8, or an i32
+    0xAABBGGRR, read as 0..1. stride and offset are bytes, multiples of 4.
+Textures take the pixels of the canvas and of images: 0xAABBGGRR, top row first.
+    gpu_texture_create(w, h, pixels, flags) -> id
+        GPU_SMOOTH | GPU_REPEAT | GPU_MIPMAP, or 0. Null pixels: transparent.
+    gpu_texture_update(texture, x, y, w, h, pixels)
+    gpu_texture_free(texture)
+    gpu_texture(unit, texture)     for the draws that follow. The default shader
+                                   reads unit 0. Texture 0 is plain white.
+State lasts until changed. At first nothing is tested, culled or blended.
+    gpu_depth(test, write)     two bools: hide what lies behind earlier draws,
+                               and hide later draws behind this one
+    gpu_cull(mode)             GPU_CULL_NONE, _BACK, _FRONT. The front is where
+                               the corners run counterclockwise.
+    gpu_blend(mode)            GPU_BLEND_NONE, _ALPHA, _ADD (both weigh the new
+                               color with its alpha)
+    gpu_color(rgb, alpha)      multiplies texture and vertex color, alpha 0..255
+Transforms
+    gpu_transform(which, m: *f32)   GPU_PROJECTION, GPU_VIEW, GPU_MODEL. 16
+                               values by columns; null is the identity. A corner
+                               becomes projection * view * model * position.
+    gpu_identity(m) gpu_translate(m, x, y, z) gpu_scale(m, x, y, z)
+    gpu_rotate(m, angle, x, y, z)   radians, around an axis of any length
+    gpu_perspective(m, fov, aspect, near, far)          replaces m
+    gpu_ortho(m, left, right, bottom, top, near, far)   replaces m
+    These six are KELD code, stdlib/gpu.keld, and work in console programs too.
+    They change m so that the operation written last acts on the mesh first.
+
+Rules. Creating functions return a positive id, or -1. The others return a bool.
+Wrong ids, sizes and ranges are refused, explained by gpu_error and change
+nothing; an id is not given out again after it was freed. Index values are the
+one thing that is not checked: they must lie within the vertices. The program
+must provide as many bytes as it says, as with every raw pointer. Limits: 4096
+buffers, textures and meshes each, 256 MiB per buffer, texture sides as the
+device allows (at least 2048). The end of the program frees everything.
+Leaving the app pauses the game; buffers and textures survive a new window, and
+the frame during which that happened is skipped. Should a driver lose the GPU
+context, which Android does not do on purpose, gfx_present returns false and
+the program ends with a message.
+
+Design. native/gpu.c holds all OpenGL calls and knows nothing about windows,
+native/egl.c the context and its window. Later versions extend this interface
+instead of replacing it: attributes have numbered locations and textures units
+because shaders will read them by number, and id 0 names the built-in default,
+as it will for shaders and render targets. There is no shader interface yet.
+
+Compatibility. Programs that use gpu_* export keld_graphics_entry_v7. All others
+compile to the bytes of v0.9.0. All new names yield to a program's own. The SDK
+links libEGL.so and libGLESv3.so of Android; pack_game.py declares OpenGL ES 3.0
+as required for games that use it. Regenerate a game's build script with this
+SDK to use the GPU. No new packages are needed in Termux.
+
+Verification. tests/verify_gpu.py runs compiled programs in the instruction
+model against the production renderer. A recording OpenGL library checks calls,
+validation and that nothing leaks, on every host. Where the host has OpenGL ES
+(Mesa on Linux) the same programs are drawn and their pixels compared with
+computed values, and samples/cubes.keld renders with touches and rotation.
+tests/bridge_probe.c covers windows: pause, replacement, resize, a lost context
+and devices without OpenGL ES 3.0. Real GPUs, their drivers and frame rates can
+only be tested on the phone.
+
+Compiler output. A constant that is not a number (0.0 / 0.0, also inside
+math_mod, math_sin and others) is now always stored as the positive NaN that
+AArch64 makes. Before, its sign bit came from the processor running the
+compiler, so a PC and a phone wrote objects that differed in that one bit.
+
+Version 0.11.0 — programmable shaders
+-------------------------------------
+A program can bring its own vertex and fragment shaders, in GLSL ES 3.00. They
+draw the same meshes with the same gpu_draw, textures, transforms and state as
+the default shader. samples/shader.keld moves a mesh that never changes, colors
+it by touch and compares it with the default shader.
+
+    waves := gpu_program_create(vertex, fragment)
+    time := gpu_uniform(waves, "u_time")
+    while gfx_alive() {
+        gpu_clear(0)
+        gpu_program(waves)
+        gpu_uniform_float(time, f64(gfx_ticks()) * 0.001)
+        gpu_draw(mesh, 0, count)
+        gfx_present()
+    }
+
+Programs
+    gpu_program_create(vertex: *u8, fragment: *u8) -> id, or -1
+                               Texts ending with 0, up to 64 KiB each. The very
+                               first line must be #version 300 es.
+    gpu_program(program)       for the draws that follow; 0: the default shader
+    gpu_program_free(program)  If it was in use, the default shader is again.
+    gpu_program_log() -> *u8   everything the driver said in the last
+                               gpu_program_create, under "vertex shader:",
+                               "fragment shader:" and "linking:". Empty if
+                               nothing; can hold warnings after a success.
+    After a failure gpu_error() is one line with the stage, the line of the
+    source where the driver names it, and the first error:
+        fragment shader, line 9: 'colour' : undeclared identifier
+    The words are the driver's and differ between devices.
+Text. A string literal is one line; "\n" ends a line of GLSL. A shader can be an
+asset: asset_load("water.frag", null) returns such a text. Or a list of lines
+joined at the start, as in the sample.
+Inputs of the vertex shader
+    in vec4 position;          location 0, GPU_POSITION
+    in vec2 uv;                location 1, GPU_UV
+    in vec4 color;             location 2, GPU_COLOR; white if the mesh has none
+    layout(location = 3) in vec3 normal;     3 to 7: anything else
+    Names without a location get one that depends on the driver, so give one
+    to every input of another name. A mesh drawn by a program of your own needs
+    no positions, or no attributes at all: gl_VertexID counts the corners.
+Built-in uniforms, kept up to date where a shader declares them
+    uniform mat4 u_transform;  projection * view * model
+    uniform mat4 u_model, u_view, u_projection;      as set by gpu_transform
+    uniform vec4 u_color;      as set by gpu_color, 0..1
+Uniforms of your own
+    gpu_uniform(program, name) -> handle, or -1 if the shaders do not use it.
+                               Also "light.color" and "lights[1].color". For an
+                               array the name alone; single elements of arrays
+                               of numbers have no handle.
+    gpu_uniform_float(u, x)    gpu_uniform_vec2(u, x, y)
+    gpu_uniform_vec3(u, x, y, z)     gpu_uniform_vec4(u, x, y, z, w)
+    gpu_uniform_mat4(u, m: *f32)     16 values by columns
+    gpu_uniform_int(u, n)      int, uint, bool. For a sampler2D the unit given
+                               to gpu_texture, 0..7. All samplers start at 0.
+    gpu_uniform_floats(u, values: *f32, count)
+    gpu_uniform_ints(u, values: *i32, count)
+                               count is the number of values, not of elements:
+                               3 for a vec3, 8 for vec4 a[2].
+
+Rules. A handle belongs to one uniform of one program. The setters act on the
+program in use; a handle of another program, or of one that was freed, is
+refused and explained by gpu_error, even if a new program took its place. Values
+stay with their program while others draw. gpu_uniform searches by name, so ask
+once after gpu_program_create; the setters search and allocate nothing.
+gpu_canvas always draws with the default shader and puts the program in use
+back, with its uniforms. A failed gpu_program_create changes nothing. Limits:
+4096 programs, samplers only sampler2D, matrices only mat4, no uniform blocks.
+Programs survive a new window like buffers do.
+
+Design. native/gpu.c keeps the default shader as one more program, so all of
+them share one path. Uniforms are listed once, when a program is linked. A
+handle holds the program's id and the uniform's index, which is why checking it
+takes no table and why it goes stale with the program.
+
+Compatibility. Programs that use these functions export
+keld_graphics_entry_v8. All others compile to the bytes of v0.10.0, and older .o
+files keep working. The new names yield to a program's own. Regenerate a game's
+build script with this SDK to use shaders. No new packages are needed.
+
+Verification. tests/verify_gpu.py checks every kind of uniform, switching,
+samplers, built-in names, refusals, stale handles, leaks and the log formats of
+several drivers; with OpenGL ES on the host it compares pixels and has Mesa
+compile broken shaders. tests/bridge_probe.c replaces the window under a program
+in use. What a phone's own GLSL compiler accepts and says can only be seen there.
+
+Version 0.12.0 — LAN networking
+-------------------------------
+UDP datagrams over IPv4 between devices in the same network, by polling. Games
+bring their own protocol; nothing here knows about hosts, lobbies or players.
+samples/net_loopback.keld tests everything on one device, net_discovery.keld
+finds hosts in the Wi-Fi, net_sync.keld shares positions between two devices.
+
+    s := net_udp_open()
+    if !net_udp_bind(s, 41234) { ... net_error() ... }
+    while gfx_alive() {
+        while true {
+            n := net_udp_recv(s, &packet[0], sizeof(packet))
+            if n < 0 { break }                  // NET_AGAIN: nothing more
+            // n bytes from net_udp_sender_ip(s), net_udp_sender_port(s)
+        }
+        net_udp_send(s, ip, 41234, &packet[0], bytes)
+        gfx_present()
+    }
+
+Sockets
+    net_udp_open() -> socket, or -1
+    net_udp_bind(socket, port) -> bool     1024 to 65535, or 0 for any free
+                               port. Only needed to be reached under a port
+                               that others know: the first send takes a free one.
+    net_udp_local_port(socket) -> port     0 before it has one
+    net_udp_close(socket) -> bool          The end of the program closes all.
+    net_udp_broadcast(socket, on: bool) -> bool     allows broadcast addresses
+Datagrams
+    net_udp_send(socket, ip, port, data, bytes) -> i64
+        bytes          handed to the network. Not: arrived.
+        NET_AGAIN      the queue is full; nothing was sent. Try later or skip.
+        NET_FAILED     see net_error
+    net_udp_recv(socket, buffer, capacity) -> i64
+        0 and up       the length. 0 is a datagram without content.
+        NET_AGAIN      nothing there now
+        NET_TRUNCATED  it was longer than capacity. The first capacity bytes
+                       are in buffer, the rest is lost.
+        NET_FAILED     see net_error
+    net_udp_sender_ip(socket), net_udp_sender_port(socket)     of the datagram
+                               received last, truncated ones too; -1 before
+    data and buffer are pointers of any type, buffers the program's own: no
+    copy is kept and nothing is allocated. One send is one datagram and one
+    receive, never cut or joined. 0 to 65507 bytes; above about 1400 it is split
+    on the way and lost if any part is, so stay below 1200 where you can.
+Addresses are numbers with the first part highest: 192.168.1.20 is 0xc0a80114.
+    net_ipv4(a, b, c, d) -> ip            -1 if a part is not 0 to 255
+    net_ipv4_parse(text: *u8) -> ip       four decimal parts, or -1
+    net_ipv4_text(ip, out: *u8) -> length     writes up to 16 bytes with the 0
+    net_ipv4_octet(ip, index) -> 0..255   index 0 is the first part
+    net_interface_count() -> n            looks at the networks of the device,
+                               without loopback; those with broadcast first.
+                               Call it when starting and now and then, not in
+                               every frame. The functions below read what it saw.
+    net_interface_ip(i) net_interface_mask(i)
+    net_interface_broadcast(i)            0 if it has none, like mobile data
+Packets. A program can send a struct as it lies in memory, as all devices KELD
+runs on have the same byte order. These write integers in network byte order,
+highest first, at any offset:
+    net_put8 net_put16 net_put32 net_put64 (p, size, &at, value) -> bool
+    net_get8 net_get16 net_get32 net_get64 (p, size, &at) -> value
+        at is the position and moves on. What does not fit into size bytes is
+        neither written nor read, and at becomes -1 and stays so: checking it
+        once at the end is enough. net_get8 to 32 give 0 and up; i64(i32(v))
+        makes 32 bits signed again.
+    net_hton16 net_hton32 net_ntoh16 net_ntoh32 (value)     swap the bytes
+Errors
+    net_error() -> *u8         why the last failing call failed
+    net_error_code() -> i64    the errno of the system, or 0 if KELD refused
+                               the call by itself. NET_AGAIN changes neither.
+Time
+    time_us() -> i64           microseconds, never goes back, starts anywhere.
+                               Goes on while the game is paused, as other
+                               devices do; gfx_ticks stands still then. Compare
+                               only times of the same device.
+
+Rules. No call waits and no thread runs. Sockets are ids like those of the GPU:
+closed ones are refused, even if a new socket took the place. Up to 64 at once.
+Two sockets cannot share a port; that is reported instead of splitting the
+datagrams between them. UDP loses, repeats and reorders: number the packets.
+Discovery is a broadcast to net_interface_broadcast(i) of every network and an
+answer to the sender. Routers of guest and public networks often block traffic
+between devices; nothing in an app can change that.
+
+Android. Sockets need the INTERNET permission. The IDE has it, for programs with
+graphics; console programs run in an isolated process, which Android keeps from
+the network. net_* therefore makes a program a graphics one, but it need not
+draw: without a frame its output is shown, if it ends within 8 seconds.
+pack_game.py adds INTERNET and CHANGE_WIFI_MULTICAST_STATE to games that use
+net_* and to no others. Neither asks the player. Since Android 17 apps built for
+that version need ACCESS_LOCAL_NETWORK at run time; KELD apps target Android 16
+and have it with INTERNET. While a socket is open and the game is not paused the
+app holds a multicast lock, without which many phones drop broadcasts.
+Without Wi-Fi sends fail with NET_FAILED and receives with NET_AGAIN; the socket
+stays usable and works again after reconnecting, with a new address perhaps. If
+receiving fails, close it and open another, as net_sync.keld does. A neighbour
+is always reached through its own network, also when Android prefers mobile data
+because the Wi-Fi has no internet. A paused game sends and receives nothing;
+what arrives meanwhile is kept until the system's queue is full. After a pause
+expect old packets, and that others have given up on you.
+
+Design. native/net.c is independent of graphics, input and sound. The Android
+side is NetworkHost.java alone. A round trip measured by a game includes waiting
+for the next frame on both sides, as sockets are read once per frame.
+
+Compatibility. Programs that use these functions export keld_graphics_entry_v9;
+all others compile to the bytes of v0.11.0. Since v9 an object names what it
+uses in local symbols, keld_uses_gpu and keld_uses_net, which pack_game.py reads.
+Older .o files keep working. The new names yield to a program's own.
+
+Verification. tests/verify_net.py uses real sockets over loopback: integrity,
+boundaries, truncation, refusals, port conflicts, full queues, 24 peers at once,
+5000 sockets and leaks. The samples run in the instruction model against foreign
+hosts, and net_sync against a second copy of itself. Wi-Fi, its broadcasts and
+Android's permissions can only be tested with phones.
+
+Version 0.13.0 — A compiler that helps, the screen and motion
+------------------------------------------------------------
+Functions without a result
+    hit(e: *Enemy, damage: i64) {
+        if !e.alive { return }
+        e.health -= damage
+    }
+Without '->' a function returns nothing, and its call is a statement only. main
+still returns i32 or i64.
+
+Enums
+    enum State { MENU, PLAY, OVER = 10, SCORES }     // 0, 1, 10, 11
+    state := State.MENU
+A type of its own, stored as i64. Values are constants, separated by commas or
+new lines. == and != compare values of the same enum; there is no arithmetic and
+no order. i64(state) is the number and State(n) the way back, which is not
+checked. A variable starts as 0, even if no value has that number. From a module:
+game.State.PLAY.
+
+Switch
+    switch state {
+        case MENU { show_menu() }
+        case PLAY, SCORES { ... }
+        case OVER { return 0 }
+    }
+Over an enum, or over i64, i32 and u8 with constants. Exactly one part runs,
+there is no falling through; break and continue belong to the loop around. In a
+switch over an enum the names of its values are enough. It must handle every
+value or end with else { ... }: after adding a value, the compiler lists every
+switch that does not know it. If memory holds a number that no value has, a
+switch without else traps. Numbers need no else. Many cases are found by
+halving, so a large switch costs few comparisons.
+enum, switch and case are not reserved: older programs may use them as names.
+
+All errors at once
+The compiler goes on after an error and reports up to 50, module by module from
+top to bottom. What only follows from another error is left out. A function with
+a syntax error is not checked further, and of one statement only the first error
+is certain to be shown. The IDE lists them; tap one to go there. keldc.jar
+prints one a line and their number.
+
+Warnings
+They never stop a program and never change it. The IDE shows them below the
+output, keldc.jar on stderr as "warning: line:column: ...".
+    'x' hides ...              a local or parameter with the name of a global,
+                               a constant or another local around it
+    'x' is never used          written perhaps, but never read. A name that
+                               starts with _ is exempt, as are parameters.
+    this is never reached      after return, break or continue
+    this has no effect         a line such as x + 1
+
+The screen
+    screen_width() screen_height()     of the picture, in pixels
+    screen_rotation()          0, 90, 180 or 270: Android's display rotation
+    screen_orient(mode) -> bool
+        SCREEN_PORTRAIT        upright
+        SCREEN_LANDSCAPE       either way round, following the device
+        SCREEN_AUTO            all directions, if the player allows rotation
+        SCREEN_LOCKED          stays as it is now
+        SCREEN_DEFAULT         as packaged (pack_game.py --orientation)
+All work before gfx_open, so that a canvas can have the shape of the screen.
+Turning takes some frames. The canvas keeps its size and is letterboxed until
+the program calls gfx_open again: compare the size in every frame, as fit() in
+samples/motion.keld does. gpu_width and gpu_height follow by themselves. The
+result says that the request was sent, not that the screen turned: Android 16
+ignores it on tablets and unfolded phones. The IDE turns back at the end.
+
+Motion
+    motion_start(sensors) -> bool      MOTION_GYRO, MOTION_GRAVITY or both with
+                               |. Exactly these run from then on. False if one
+                               is missing; the others run all the same.
+    motion_stop() -> bool
+    motion_yaw() motion_pitch() motion_roll() -> f64
+                               radians turned since the last frame. To the
+                               right, down and clockwise are positive: add them
+                               to the angles of a camera, next to the stick.
+    motion_down_x() motion_down_y() motion_down_z() -> f64
+                               the direction of down, -1 to 1: right, down and
+                               into the screen. 0, 1, 0 for an upright phone,
+                               0, 0, 1 for one on a table.
+    motion_value(i) -> i64     the same six in billionths
+Everything is relative to the picture, whichever way the screen is turned.
+gfx_open and gfx_present latch it. Every measurement between two frames counts,
+about 200 a second, so fast turns are not lost at low frame rates. A gyroscope
+drifts slowly: offer a way to center the view. Devices without a gravity sensor
+use the accelerometer, smoothed. No permission is needed. Sensors stop while the
+game is paused, and what happens meanwhile is not counted.
+
+Design. native/motion.c integrates and turns the axes, and knows nothing of
+Android; MotionHost.java starts sensors and hands over what they measure. The
+activity alone turns the screen and tells the game process its size.
+
+Compatibility. Programs that use screen_* or motion_* export
+keld_graphics_entry_v10. All programs of v0.12.0 compile to the same bytes. New
+names yield to a program's own. Regenerate a game's script with pack_game.py if
+it uses the new functions; older .o files keep working.
+
+Verification. tests/verify_compiler.py: enums, random switches against Python,
+errors and warnings with their positions. tests/verify_motion.py: integration and
+axes in all four rotations against geometry computed there, and compiled
+programs under a sensor script. MotionHost, the messages between activity and
+game, and the bridge run against test doubles. Real sensors, the turning of a
+real screen and the IDE's lists need a phone.
+
+Version 0.14.0 — Termux prepared by one script
+----------------------------------------------
+Files -> Set up Termux for building APKs... saves KELD_v0.16.0_termux_setup.sh
+to Downloads and shows the command that runs it. Paste it into Termux. It
+installs, checks and tests everything that turns a .o into an APK:
+    [1] Termux        aarch64 only; asks for access to the shared storage
+    [2] Packages      curl unzip zip python clang lld llvm openjdk-21 aapt2
+                      aapt (for zipalign) apksigner, only those whose tools are
+                      absent or do not start
+    [3] Android NDK   r29 at ~/android-toolchain/android-ndk-r29: headers and
+                      ARM64 libraries. Its PC programs are left out.
+    [4] SDK platform  ~/android-sdk/platforms/android-34, unless aapt2 can
+                      read an android-34 or 36 that is there
+    [5] R8/D8         ~/android-toolchain/r8/r8-8.7.18.jar
+    [6] KELD          ~/KELD/src with game-sdk, and ~/KELD/keldc.jar
+Then it compiles, links, packages and signs a test game with the same script
+that every game gets, and removes it again. These are the places where build
+scripts have always looked, so neither they nor pack_game.py changed. A phone
+that builds KELD games already gets nothing but the check.
+Again and again. Every part is examined, not remembered: a rerun installs only
+what is absent or broken. Downloads continue where they stopped, are compared
+with fixed SHA-256 sums and unpacked aside, so a half finished step never looks
+finished. Something incomplete in the way is renamed to NAME.old-DATE, not
+deleted. A newer ~/KELD/src stays. If new packages do not start, Termux is
+brought up to date as a whole; otherwise it is not upgraded.
+    --check                    reports what is missing and changes nothing
+NDK_PREBUILT, SDK_JAR, R8_JAR, AAPT2_BIN and ~/android-toolchain/compat count as
+in the build scripts. What the test game printed is in ~/KELD/setup.log.
+The script contains the complete KELD source and no Google files; those come
+from dl.google.com under Google's licence.
+
+Design. termux/keld_setup.sh.in is the script, termux/make_setup.sh adds the
+source archive when KELD is built. The app only saves it. Compiler, runtime and
+packager are untouched, and programs compile to the bytes of v0.13.0.
+Verification. tests/verify_setup.py runs the script against stand-ins for
+Termux's packages and a server that cuts, damages and stalls downloads. Saving
+from the app and Termux's own package servers need a phone.
+
+Version 0.14.1 — Termux setup repairs installed packages
+--------------------------------------------------------
+Setup stopped with "Installed, but not working: openjdk-21" on a phone where the
+package was there but one of its commands did not work: installing a package that
+is already installed changes nothing. Now such a package is reinstalled, Java's
+commands are linked to JDK 21 again, and only then is Termux brought up to date.
+If a tool still does not work, setup names it and shows what it said; --check
+does that too.
+Setup now installs SDK platform 34 instead of 36. The build scripts have always
+looked for 34 first, and aapt2 13.0, which Termux from Google Play has, cannot
+read 35 and 36. A platform that is already there counts only if this phone's
+aapt2 can read it.
+
+Version 0.14.2 — Even pictures and saves in the background
+----------------------------------------------------------
+Programs that draw with the GPU were held to 60 pictures a second by a clock and
+by the display at once. The two drift, and on a display with 120 refreshes a
+second a picture then often stayed for one refresh or three instead of two: a
+stutter that comes and goes at a steady 60. Now the display alone leads. A thread
+follows its refreshes; a picture starts on every second one at 120 a second and
+on each at 60. On displays whose refreshes do not divide into 60, such as 90 or
+144, and where the display says nothing, the clock leads as before. gfx_ticks,
+gfx_present and the software canvas keep their meaning.
+save_write no longer holds up the picture (see Saves above). A pause and the end
+of a program wait until every save is on disk.
+Both are in the runtime only. The compiler, the function table and compiled
+programs are the bytes of v0.14.1: games get this by regenerating their build
+script from the same .o with this SDK's pack_game.py.
+Verification. tests/bridge_probe.c paces against stand-in displays of 60, 90,
+120 and 144; tests/media_test.c overtakes, fails and reads back saves. Real
+displays and storage need a phone.
+
+Version 0.15.0 — Larger programs, stop reports and a profiler
+-------------------------------------------------------------
+Limits. 4096 functions (1024 before), 2 MiB of machine code (512 KiB) and 256
+modules (64). Texts and float literals must lie within 1 MiB of the code that
+uses them, so past every 512 KiB of functions the compiler lays down a pool of
+them. Smaller programs have a single one at the end, as before. One function can
+be about 500 KiB long; the compiler says so if one is not.
+
+When a program stops. It now says why and where:
+    The program stopped: array index out of range
+    in m.mark  (m.keld, line 7)
+    called by turn  (game.keld, line 5)
+    called by main  (game.keld, line 10)
+Reasons: an index outside its array, a division by zero, a null or invalid
+pointer, too many calls inside each other, a switch over an enum value that does
+not exist, a count too large for mem_fill or mem_copy, no memory for the globals,
+a graphics program that shows no picture for 8 seconds, a console program that
+computes for 3. If it happened inside the runtime, the function called is named
+first: in gfx_present. Repeated calls are counted, at most 64 are looked at.
+In the IDE a tap on a place goes there. A packaged game shows the text with
+buttons to copy it and to close; it is sent nowhere. The system still ends the
+process and logs the crash as always. A process that Android removes to get
+memory cannot say anything, and in the background a game then starts again as
+before. Console executables (.elf) run without the runtime and report nothing.
+
+Profiler. A thousand times a second it notes which function the program is in.
+    profile_start() -> bool    begins, or begins anew; false if it cannot
+    profile_stop() -> bool     false if it was not running
+    profile_samples() -> i64   how often it has looked so far
+    profile_rows() -> i64      puts the functions in order and says how many;
+                               rows keep their values until the next call
+    profile_name(row) -> *u8   the slowest is row 0; "" outside the rows
+    profile_own(row) -> i64    share of the time in the function itself, 0..10000
+    profile_total(row) -> i64  the same with everything it calls
+It counts time and not work, so waiting shows too: a large gfx_present is time
+that is free. If pictures are late even so, the GPU has too much to do, which it
+does not measure. Functions of the runtime have rows of their own. Time in the
+background is left out. Nothing is measured, and nothing costs time, before
+profile_start. Names yield to a program's own. Example: samples/profile.keld.
+
+Implementation. LineTable.java writes a table of functions, files and lines next
+to the code: into the image for the IDE, and into the .o as the hidden read-only
+symbol keld_lines. A running program never reads it. native/trace.c does, in
+signal handlers of the program's thread that are there only during a run. Before,
+all checks of a function shared one trap; now every line has its own, and the
+trap's number says what went wrong. That is the only change to compiled code:
+the instructions that do the work are those of v0.14.2, and about 0.2 percent
+is added. Programs that use profile_* export keld_graphics_entry_v11; others keep
+their entry. Objects of older compilers still link: they run as before and their
+reports lack the place. Recompile a game and regenerate its build script with
+this SDK's pack_game.py to get reports.
+Verification. tests/verify_trace.py breaks, hangs and measures programs run as
+ARM64 code, as the IDE does and linked like a game, and runs one of 4001
+functions and 1.5 MiB in 201 files. Android's own signal handlers, its dialogs
+and the times on a real processor need a phone.
+
+Version 0.16.0 — Windows, keyboard and mouse
+--------------------------------------------
+A second processor. The compiler also writes x86-64 machine code:
+    java -jar keldc.jar --target windows --object game.keld game.obj
+The result is a COFF object with the same entry points as the AArch64 one. The
+language means the same on both: wrapping, shifts, division, the order of
+evaluation, checks and traps, rounding, min and max with zeros and NaN, and
+floats that do not fit an integer. One thing is left to the processor, as before:
+which of the many bit patterns of NaN comes out. --target linux exists for the
+compiler's own tests. The phone's code did not change by a byte; the IDE compiles
+for the phone, as always.
+
+Programs for Windows. KELD-v0.16.0-windows.zip turns a .keld file into one .exe
+that needs nothing else: build.bat on Windows, build.sh anywhere with Java, Termux
+too. Three parts that know little of each other: the compiler makes an object;
+windows/runtime/ is the host, built once into graphics.exe and console.exe; and
+windows/java/ is the packager, which puts object, assets, icon and version into a
+copy of a runtime. No C compiler is needed for that. The host gives a window
+(full screen, F11 changes it), OpenGL, sound, controllers, and saves in
+%APPDATA%\KELD\name. Programs written for the phone run as they are: the left
+mouse button is a finger. Shaders stay GLSL ES 3.00. Drivers since OpenGL 4.3 take
+them directly, for those since 3.3 the host exchanges the first line. A game
+without focus stands still, as it does on the phone. A program that stops says
+why and where, in a window and in stopped.txt next to the saves; a console program
+says it on the standard error output.
+Not there yet on Windows: music_play (false), profile_start (false), WebP images.
+There is no gyroscope: motion_start says false.
+
+Keyboard and mouse. All read as 0 where there is none, so one source serves both.
+    keyboard_connected() -> bool
+    key_down(key), key_pressed(key) -> bool      pressed: since the last frame
+    mouse_capture(on) -> bool    the pointer goes away and the mouse only turns
+                                 the view; false if that cannot be
+    mouse_dx(), mouse_dy(), mouse_wheel() -> i64  moved since the last frame
+    mouse_x(), mouse_y() -> i64  on the canvas; -1 outside it or when captured
+    mouse_down(button), mouse_pressed(button) -> bool
+Keys are places on the keyboard, named after the American one: KEY_W is the key
+above KEY_S everywhere. KEY_A to KEY_Z, KEY_0 to KEY_9, KEY_F1 to KEY_F12,
+KEY_ENTER, _ESCAPE, _BACKSPACE, _TAB, _SPACE, _DELETE, _LEFT, _RIGHT, _UP, _DOWN,
+KEY_LEFT_SHIFT, _LEFT_CTRL, _LEFT_ALT and the same with RIGHT. Others by their USB
+number, 0..255. MOUSE_LEFT, _RIGHT, _MIDDLE, _BACK, _FORWARD. The names yield to a
+program's own. Programs that use them export keld_graphics_entry_v12.
+
+Implementation. What walked the program and what encoded AArch64 was one class;
+it is now Generator with two backends below it. native/trace_table.h reads the
+line table for both systems.
+Verification. tests/verify_x64.py runs random programs and float arithmetic
+on both processors and compares every line printed. tests/verify_windows.py builds
+every sample and holds the .exe against the rules of Windows' loader. The host ran
+under Wine with a software driver only: a real Windows computer, graphics card,
+sound device and controller are untested by the author.
+
+Version 0.17.0 — the IDE on Windows
+---------------
+The package for Windows has the IDE: KELD.exe. A folder is a project, with real
+files. It has tabs, colours, line numbers, undo, find and replace, completion,
+the way to a definition, mistakes underlined while typing, the reference, run,
+stop and build. What a program prints and why it stopped appears below the text;
+a click leads to the place.
+Structure. windows/ide/ is the IDE in Java (Swing); it calls the same compiler and
+the same packager as build.bat and knows nothing of their insides. windows/launcher/
+makes KELD.exe, which starts it in its own process with the Java in java/.
+The compiler is unchanged but for Keld.names(), which lists the names of the
+language for editors. The phone's app is the same as in 0.16.0.
+A graphics .exe takes --assets DIR, looked into before its own assets, so that a
+trial run packs nothing; and it writes the report of a stop to its error output
+if that is a pipe, otherwise it shows a box as before.
+Verification. tests/IdeTest.java checks the editor without a window; verify_windows.py
+runs it. The window itself was used under Wine only.
