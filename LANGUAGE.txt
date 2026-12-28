@@ -1,7 +1,7 @@
-KELD 0.17.0 — minimalist native systems language, IDE for Android and Windows
+KELD 0.22.1 — minimalist native systems language, IDE for Android and Windows
 =============================================================================
 Targets: AArch64/ARM64 Android API 30–36, including Galaxy A26; since v0.16
-also x86-64 Windows (see versions 0.16.0 and 0.17.0 at the end).
+also x86-64 Windows (see versions 0.16.0 to 0.22.1 at the end).
 No external runtime in the APK. Compiler is original Java source; its
 direct backends encode real machine instructions, not C or bytecode.
 Both the IDE and keldc.jar use exactly the same compiler classes.
@@ -1077,7 +1077,7 @@ them directly, for those since 3.3 the host exchanges the first line. A game
 without focus stands still, as it does on the phone. A program that stops says
 why and where, in a window and in stopped.txt next to the saves; a console program
 says it on the standard error output.
-Not there yet on Windows: music_play (false), profile_start (false), WebP images.
+Not there yet on Windows: WebP images. (Music and profile_* came with 0.18.0.)
 There is no gyroscope: motion_start says false.
 
 Keyboard and mouse. All read as 0 where there is none, so one source serves both.
@@ -1121,3 +1121,182 @@ trial run packs nothing; and it writes the report of a stop to its error output
 if that is a pipe, otherwise it shows a box as before.
 Verification. tests/IdeTest.java checks the editor without a window; verify_windows.py
 runs it. The window itself was used under Wine only.
+
+Version 0.18.0 — see inside a program; whole projects (Windows)
+
+Debugger. Breakpoints with conditions, steps, the calls, variables of every type,
+expressions, changing values, stops at a fault. Three parts: the compiler can say
+where each line and each variable is (lang/DebugInfo.java, only when asked:
+Keld.compile(..., debug)); windows/debugger/debug.c is a small program that drives
+another through Windows' own interface and knows nothing of KELD, one line per
+order and per answer; windows/ide/.../Debugger.java puts both together, and
+DebugPanel.java shows it. When compiled for debugging a variable keeps its place to
+the end of its block; nothing else differs, and no checks are added. Standing still
+does not count for the program's clocks.
+
+Profiler. A finished program started with --measure FILE writes down when each
+picture was shown and, a thousand times a second, where it is; Measure.java reads
+the file, also while it grows, and ProfilePanel.java draws it. profile_* now works
+on Windows with the same sampler.
+
+Music. music_* on Windows: OGG, MP3, FLAC, WAV (windows/runtime/music.c, codecs.c
+with stb_vorbis and dr_libs, all in the public domain).
+
+Projects. The IDE opens a game's source from a .zip, shows its folders, opens its
+texts and tools, finds in all of them, and runs the tools that make assets when
+their files have changed. tools.txt in the project's folder names them:
+    FILE FILE ... : TOOL.py ARGUMENTS
+from top to bottom. The hidden file .tools beside it keeps checksums of what they
+were last run with. A project without tools.txt works as before.
+
+Language. Nothing new. A return that ends a function now belongs to its own line
+in reports, which adds a few bytes to some programs, also for the phone.
+
+Verification. tests/DebugTest.java leads debugger/trial.keld through every kind of
+step; tests/music_test.c holds each decoder against a known tone and gives it
+damaged files; tests/IdeTest.java also has projects and tools; verify_windows.py
+runs them. All under Wine with a software driver: a real Windows computer, its
+graphics card, sound and controller are for its owner to try.
+
+Version 0.19.0 — places and models (Windows)
+--------------------------------------------
+Scene editor. Program > Scene editor shows the places of a project in 3D and changes
+the texts they are described in. It is a KELD program of its own (windows/scene/,
+made by this compiler and packager into runtime/scene.exe), knows nothing of the IDE,
+and learns from scene.txt in the project's folder which texts there are and what the
+words in them mean: it works on a game's own files, not on a format of its own. A
+line keeps the bytes it had; a change replaces one number in it, so that a hundred
+changes undone leave the same file, byte for byte.
+
+stage.keld (samples/walk/) is an ordinary module for a game's own use: it loads such
+a place, draws it with sun, sky and lamps, and keeps a ball out of its walls. The
+example "A place to walk through" is a small game with it.
+
+Models. models/NAME.glb (glTF 2.0, from Blender and others) becomes the shape NAME:
+Glb.java reads the file, Shapes.java puts it among the shapes, when it is added and
+whenever it has changed before the program runs. By hand:
+    java -cp keld-ide.jar com.keld.studio.Shapes FOLDER
+Static models: bones stand in the pose they were exported in, animation is left out.
+
+Runtime for Windows: --project FOLDER lets a program read and write the files of that
+folder in place of its own assets and saves; this is how the scene editor is started.
+New names for keys, KEY_MINUS to KEY_PAD_9 (reference.txt, KEYBOARD AND MOUSE).
+tools.txt: a name that ends with / is a folder with all that is in it.
+Nothing changes in what other programs compile to, and nothing on the phone.
+
+0.19.1: the head of the scene editor's lists stays above what is
+scrolled, and a bar beside them can be dragged.
+
+Version 0.20.0 — the Kit (Windows package)
+------------------------------------------
+kit/ has ten modules in KELD that games share: num, pen, text, input, menu, sound,
+save, camera, hit, eye. The compiler knows nothing of them: a module is a file beside
+the program, so the IDE copies those a project wants into it, and from then on they
+belong to that project. Nothing there is ever replaced. They use only functions that
+the phone has too; games made with them build for both. First line of each: its
+version. samples/kit/ has an example for each, start.keld for a new game, and
+LANTERNS, a small whole game. Those need the modules beside them: open them from
+Help > Examples in the IDE.
+
+Letters. text.keld writes with NAME.font: not pictures of letters but, for each point,
+how far it is from the edge of one, so one file is sharp at every size. Letters.java
+makes it from any .ttf or .otf and says at its top how the file is built. By hand:
+    java -cp keld-ide.jar com.keld.studio.Letters FROM.ttf TO.font
+kit/letters/ has six, of fonts under the SIL Open Font License (licences/).
+
+IDE: New game with the Kit, Add from the Kit, Letters of the Kit; a program that
+imports a module of the Kit that is missing is offered it; files of a project can be
+removed (right click), into the recycle bin.
+
+Tests: tests/kit/units.keld holds num, hit, save, text, camera and eye against slower
+ways to the same answers. Nothing changes in the compiler, the runtimes or the phone app.
+
+Version 0.21.0 — light, figures that move, a new look
+-----------------------------------------------------
+Runtime, entry v13, on both systems (slots 115 to 122; programs that use none of them
+compile to what they were):
+    gpu_target_create(w, h, flags, samples) -> i64    a picture to draw into, or -1
+    gpu_target_texture(target, which) -> i64          its color, light, depth or shadow
+    gpu_target(target)  gpu_target_free(target)       0 is the display
+    gpu_viewport(x, y, w, h)
+    gpu_antialias(samples)                            for the display
+    gpu_mesh_instances(mesh, location, buffer, format, stride, offset) -> bool
+    gpu_draw_many(mesh, first, count, copies)
+GPU_SLANTED for textures, GPU_BLEND_MULTIPLY and GPU_BLEND_READY; 16 texture units and
+16 attribute locations in place of 8.
+
+Kit. stage.keld is now a module of the Kit: a world with sun and shadows, darker
+corners, glow, clouds, sparks and lamps, in three qualities. actor.keld moves figures
+with bones: animations that go over into each other, mix, or take only the upper body.
+The scene editor has its own stage, windows/scene/stage.keld. Projects keep the
+stage.keld they have.
+
+Models. Glb.java also reads bones, animations (steps, lines, cubic splines) and shine;
+Actor.java writes NAME.actor and says at its top how it is built. Example: samples/hero,
+whose figure models/hero.py makes in Blender.
+
+IDE: own letters (Inter, JetBrains Mono, both under the SIL Open Font License), icons, a
+page to start from, one bar in place of two, new colors.
+
+Version 0.22.0 — files from outside, a music player
+---------------------------------------------------
+On both systems; the phone app also gets what came since 0.16.0 for games: targets to
+draw into, shadows, instances (0.21), and the Kit under Examples. Entry v14, slots 123
+to 142; programs that use none of them compile to what they were:
+    file_pick(kinds, many) -> bool      file_pick_folder(kinds) -> bool
+    file_picking() -> bool              file_count() -> i64
+    file_name(i) -> *u8                 file_place(i) -> *u8
+    file_size(i) -> i64                 file_find(place) -> i64
+    file_read(i, at, p, bytes) -> i64   file_load(i, &size) -> *u8
+    file_clear() -> bool                image_decode(p, bytes) -> i64
+    music_file(i, loop) -> bool         music_hold(on) -> bool
+    music_playing() -> bool             music_time() music_length() -> i64
+    music_seek(ms) -> bool              music_samples(p, n) -> i64
+    gfx_background(on) -> bool
+
+native/files.c keeps the list. A platform brings a dialog, a look at one file and
+reading (KeldFilesHost in files.h). What arrives, from any thread, is seen after the
+next gfx_present, so a list never changes within a picture. Endings are letters and
+digits: they go into dialogs of the system.
+Windows: the dialogs of the system, files and folders dropped onto the window, and the
+arguments of the .exe. A place is a path.
+Android: ACTION_OPEN_DOCUMENT and ..._TREE, asked by the activity (Runner, PICK and
+PICKED); the permission to read is kept by the system for the next start, so the app
+needs none of its own. A place is the address of the document. FilesHost.java looks,
+opens and walks through folders; native code reads from the file descriptor.
+gfx_background on the phone makes the game's service one in the foreground with a
+notification (AwayHost.java): gfx_present then does not wait while the app is away,
+draws nowhere and comes back ten times a second. pack_game.py adds the permissions for
+it only to a game that calls it. Music stops for calls and other players, and when
+headphones are pulled out. music_samples is 0 there: Android does not let an app hear
+its MediaPlayer without the permission to record.
+
+Kit: songs.keld, and samples/kit/player.keld, a music player made with it. pen.take
+makes a sheet of an image that is there already, text.short cuts a line to a width.
+
+SDL is built with SDL_DIALOG=ON from here on.
+
+Tests: tests/files_test.c (files and the controls of music against a pretended
+platform), tests/music_test.c (length and jumps in whole and damaged files),
+bridge_probe.c and RunnerProbe.java (the way through Android's side).
+
+The hero of samples/hero went backwards when he went left or right: turn is clockwise,
+and the example counted the other way (his blows, too). His walk and run are new
+(gait in models/hero.py): a foot that is down stays where it is, and Actor.pace makes
+the steps fit the speed. An example that was opened with an older KELD is renewed when
+it is opened again, but only the files that nobody has changed.
+
+Version 0.22.1 — what the first game made with the Kit's stage found
+--------------------------------------------------------------------
+Corrections in the Kit, for Windows and the phone; the compiler and the runtime are those
+of 0.22.0.
+solid.frag made a point without a number where one looks exactly at right angles onto a
+shiny flat surface; the glow spread it to a black blob. Software drawing hides that.
+stage.put_rows() drew nothing for a shape without bones: solid.vert took bone 255 for it.
+Shadows began about 0.05 to 0.1 m behind their things: the distance is in metres now, and
+as small as a point of the shadow picture allows.
+stage.smoke() became brighter than its own color where it was thin: spark.frag.
+actor: tilt places a figure by three rows of numbers, for what leans.
+IDE: what is said about models taken in stays above the output of the program.
+A project keeps the files it has. To renew them, remove stage.keld, actor.keld and
+assets/stage from it and add stage or actor from the Kit again.
