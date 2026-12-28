@@ -57,6 +57,7 @@ The Windows runtime does not yet implement music playback, profiling or motion s
 
 - [UNHELD](https://bread-slices.github.io/UNHELD/) — first-person open-world RPG.
 - [SPILL](https://bread-slices.github.io/SPILL/) — ink-themed exploration platformer.
+- [CRUSH DEPTH](https://bread-slices.github.io/CRUSH-DEPTH/) — deep-sea submersible construction, exploration and salvage simulator (Windows).
 
 ## Integrity
 
