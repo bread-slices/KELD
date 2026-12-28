@@ -10,10 +10,20 @@ KELD compiles directly to AArch64 and x86-64 machine instructions, rather than t
 
 | Platform | Version | Package |
 | --- | --- | --- |
-| Windows 10/11 (x86-64) | 0.17.0 | [KELD-v0.17.0-windows.zip](https://github.com/bread-slices/KELD/releases/download/v0.17.0/KELD-v0.17.0-windows.zip) |
+| Windows 10/11 (x86-64) | 0.22.1 | [KELD-v0.22.1-windows.zip](https://github.com/bread-slices/KELD/releases/download/v0.22.1/KELD-v0.22.1-windows.zip) |
 | Android 11–16 (ARM64) | 0.16.0 | [KELD-v0.16.0.apk](https://github.com/bread-slices/KELD/releases/download/v0.17.0/KELD-v0.16.0.apk) |
 
-These are early-development builds. Windows includes a portable IDE, the compiler, packager, runtimes, Java 21, examples, documentation and source materials. Android includes the editor, compiler, runtime and examples.
+These are early-development builds. Windows v0.22.1 includes the portable IDE, native compiler, standalone EXE packager, runtimes, Java 21, the Kit, examples, documentation and source materials. Android v0.16.0 remains available as the most recent published Android package on GitHub.
+
+## New in the Windows toolchain
+
+- Integrated debugger (F6), profiler (F4) and 3D scene editor (Ctrl+E).
+- The Kit: reusable game modules and project templates for input, menus, saves, audio, collisions, 3D stages and animated characters.
+- GLB models and skeletal animation, shadows, glow, instancing and render targets.
+- File and folder picking, drag-and-drop, and MP3/OGG/FLAC/WAV music playback.
+- v0.22.1 repairs stage rendering, shadow offsets and smoke, adds actor tilt placement, and improves IDE model-import messages. It uses the v0.22.0 compiler and runtime.
+
+[Full v0.22.1 release notes](https://github.com/bread-slices/KELD/releases/tag/v0.22.1)
 
 ## A first program
 
@@ -34,7 +44,7 @@ Expected output: `3628800`.
 
 ### Windows
 
-Extract the entire ZIP and launch `KELD.exe`. Open a sample from the Help menu. F5 runs it; F7 builds a standalone executable. The IDE and generated executables are unsigned.
+Extract the entire ZIP and launch `KELD.exe`. Open a sample from the Help menu. F5 runs it, F6 debugs, F4 profiles, F7 builds a standalone executable and Ctrl+E opens the scene editor. The IDE and generated executables are unsigned.
 
 From a terminal in the extracted folder:
 
@@ -51,7 +61,7 @@ Install the APK on a compatible ARM64 Android device. Open a sample or write a p
 
 ## Platform notes
 
-The Windows runtime does not yet implement music playback, profiling or motion sensors; image loading supports PNG and JPEG, not WebP. Raw pointer access is not memory-safe; run only trusted programs. See the included documentation for details.
+Windows v0.22.1 supports music playback and profiling; motion sensors remain unsupported and image loading supports PNG and JPEG, not WebP. The [current language reference](LANGUAGE.txt) describes the newer Windows toolchain; consult the [older reference](https://github.com/bread-slices/KELD/blob/v0.17.0/LANGUAGE.txt) when using the published Android v0.16.0 APK. Raw pointer access is not memory-safe; run only trusted programs.
 
 ## Made with KELD
 
