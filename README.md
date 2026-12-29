@@ -67,7 +67,7 @@ Windows v0.22.1 supports music playback and profiling; motion sensors remain uns
 
 - [UNHELD](https://bread-slices.github.io/UNHELD/) — first-person open-world RPG.
 - [SPILL](https://bread-slices.github.io/SPILL/) — ink-themed exploration platformer.
-- [CRUSH DEPTH](https://bread-slices.github.io/CRUSH-DEPTH/) — deep-sea submersible construction, exploration and salvage simulator (Windows).
+- [CRUSH DEPTH](https://bread-slices.github.io/CRUSH-DEPTH/) — deep-sea submersible construction, exploration and salvage simulator (Windows). Look 9.10.1 adds a second purchasable workshop and high-performance parts.
 
 ## Integrity
 
